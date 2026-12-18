@@ -1,0 +1,70 @@
+name = "Caddy CI"
+timeout_minutes = 30
+
+# Stage 1: Verify modules and run static analysis
+[steps.vet]
+label = "Mod Verify & Vet"
+runner = "go"
+commands = [
+  "go mod verify",
+  "go vet ./...",
+]
+
+# Stage 2 (Parallel): Fast test suite + vulnerability scan
+[steps.test]
+label = "Unit Tests (Fast)"
+runner = "go"
+depends_on = ["vet"]
+timeout_minutes = 15
+commands = [
+  "go test -short -json ./... > test-results.json",
+]
+
+[steps.test.env]
+GOFLAGS = "-tags=nobadger,nomysql,nopgx"
+
+[steps.test.reports]
+go_test = ["test-results.json"]
+
+[steps.vuln-check]
+label = "Vulnerability Scan"
+runner = "go"
+depends_on = ["vet"]
+timeout_minutes = 15
+commands = [
+  "govulncheck ./...",
+]
+
+# Stage 3 (Parallel): Cross-compile Caddy binaries after checks pass
+[steps.build-linux-amd64]
+label = "Build linux/amd64"
+runner = "go"
+depends_on = ["test", "vuln-check"]
+script = '''
+set -euo pipefail
+mkdir -p dist/linux-amd64
+go build -trimpath -ldflags="-s -w" -o dist/linux-amd64/caddy ./cmd/caddy
+./dist/linux-amd64/caddy version || true
+'''
+artifacts = ["dist/linux-amd64/caddy"]
+
+[steps.build-linux-amd64.env]
+CGO_ENABLED = "0"
+GOOS = "linux"
+GOARCH = "amd64"
+
+[steps.build-linux-arm64]
+label = "Build linux/arm64"
+runner = "go"
+depends_on = ["test", "vuln-check"]
+script = '''
+set -euo pipefail
+mkdir -p dist/linux-arm64
+go build -trimpath -ldflags="-s -w" -o dist/linux-arm64/caddy ./cmd/caddy
+'''
+artifacts = ["dist/linux-arm64/caddy"]
+
+[steps.build-linux-arm64.env]
+CGO_ENABLED = "0"
+GOOS = "linux"
+GOARCH = "arm64"
